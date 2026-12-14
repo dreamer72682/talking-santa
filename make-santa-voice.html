@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Make Santa's Voice (Gemini)</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"></script>
+<style>
+  body { font-family:"Trebuchet MS", system-ui, sans-serif; background:#0b1d3a; color:#fff; margin:0; padding:20px; }
+  .card { max-width:680px; margin:0 auto; background:#fff; color:#2b1a12; border-radius:20px; padding:24px; border:6px solid #c8102e; }
+  h1 { margin:0 0 6px; color:#c8102e; }
+  label { display:block; font-weight:700; margin:14px 0 4px; }
+  input, select, textarea { width:100%; box-sizing:border-box; font:inherit; font-size:16px; padding:10px; border-radius:10px; border:2px solid #ccc; }
+  textarea { min-height:90px; }
+  .hint { font-size:13px; color:#7a6a63; margin-top:4px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; margin-top:18px; }
+  button { font:inherit; font-weight:700; font-size:17px; border:0; border-radius:12px; padding:12px 16px; cursor:pointer; color:#fff; background:#c8102e; }
+  button.green { background:#1f8f4e; } button.gray { background:#6b7280; }
+  button:disabled { opacity:.5; cursor:default; }
+  progress { width:100%; height:22px; margin-top:16px; }
+  #status { margin-top:8px; font-weight:700; }
+  #log { margin-top:8px; font-size:13px; max-height:180px; overflow:auto; background:#f6f3f1; border-radius:10px; padding:8px; white-space:pre-wrap; }
+  #downloads a { display:inline-block; margin:10px 10px 0 0; padding:12px 16px; border-radius:12px; background:#1f8f4e; color:#fff; font-weight:700; text-decoration:none; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>🎅 Make Santa's Voice</h1>
+  <p>This page uses your Gemini API key to record all of Santa's lines in a realistic voice. It gives you two files to upload to GitHub: <b>santa-voice.mp3</b> and <b>santa-voice.json</b>.</p>
+  <p class="hint">Your key is sent only to Google, and this page doesn't save it. Don't upload this page with your key typed into it, and never put your key in index.html.</p>
+
+  <label for="key">Gemini API key</label>
+  <input id="key" type="password" placeholder="Paste your key here" autocomplete="off">
+
+  <label for="voice">Voice</label>
+  <select id="voice">
+    <option value="Iapetus" selected>Iapetus (clear, warm) — from your code</option>
+    <option value="Algenib">Algenib (gravelly, older-sounding)</option>
+    <option value="Charon">Charon (deep, calm)</option>
+        <option value="Rasalgethi">Rasalgethi (storyteller)</option>
+    <option value="Sadaltager">Sadaltager (wise)</option>
+    <option value="Enceladus">Enceladus (soft, breathy)</option>
+    <option value="Orus">Orus (firm)</option>
+    <option value="Schedar">Schedar (even)</option>
+    <option value="Fenrir">Fenrir (excited)</option>
+    <option value="Varo">Varo</option>
+    <option value="__custom">Type another voice name…</option>
+  </select>
+  <input id="customVoice" placeholder="Voice name" style="display:none; margin-top:6px">
+
+  <label for="style">How Santa should sound</label>
+  <textarea id="style">Style: A jolly, warm, elderly Santa Claus with a deep, rich, grandfatherly voice. He speaks slowly and kindly to young children, with a twinkle in his voice, and gives a big, hearty belly laugh whenever he says "Ho ho ho".</textarea>
+
+  <label for="model">Model</label>
+  <input id="model" value="gemini-3.8-flash-tts">
+  <div class="hint">This is the model from your Gemini code. Only change it if Google tells you the model name is wrong.</div>
+
+  <div class="row">
+    <button id="preview" class="gray">▶ Preview the voice</button>
+    <button id="make">🎅 Record all of Santa's lines</button>
+    <button id="stop" class="gray" disabled>Pause</button>
+  </div>
+
+  <progress id="bar" value="0" max="1"></progress>
+  <div id="status">Paste your key, pick a voice, and click Preview.</div>
+  <div id="log"></div>
+
+  <div class="row">
+    <button id="build" class="green" disabled>📦 Make the files</button>
+    <button id="clear" class="gray">Start over (erase saved recordings)</button>
+  </div>
+  <div id="downloads"></div>
+  <p class="hint">Recordings are saved in this browser as they're made. If Google's free daily limit runs out, come back tomorrow and click <b>Record</b> again. It picks up where it left off. You can also click <b>Make the files</b> anytime. Any line that isn't recorded yet will use the computer voice.</p>
+</div>
+
+<script>
+const LINES = {
+  "greet": "Ho ho ho! Merry Christmas, {N}! It's me, Santa Claus, all the way from the North Pole. Have you been good this year?",
+  "laugh": "Ho ho ho! Ho ho ho! Merry Christmas!",
+  "joke0q": "What do you call an elf who sings?",
+  "joke0a": "A wrapper! Ho ho ho!",
+  "joke1q": "Why does Santa go down the chimney?",
+  "joke1a": "Because it soots him! Ho ho ho!",
+  "joke2q": "How do sheep say Merry Christmas?",
+  "joke2a": "Fleece Navidad! Ho ho ho!",
+  "joke3q": "What do elves learn in school?",
+  "joke3a": "The elf-abet! Ho ho ho!",
+  "joke4q": "Why was the Christmas tree so bad at knitting?",
+  "joke4a": "It kept dropping its needles! Ho ho ho!",
+  "joke5q": "What do reindeer hang on their Christmas trees?",
+  "joke5a": "Horn-aments! Ho ho ho!",
+  "joke6q": "What do you get if you cross a snowman and a vampire?",
+  "joke6a": "Frostbite! Ho ho ho!",
+  "joke7q": "Why did the gingerbread man go to the doctor?",
+  "joke7a": "Because he was feeling crummy! Ho ho ho!",
+  "joke8q": "What did one snowman say to the other snowman?",
+  "joke8a": "Do you smell carrots? Ho ho ho!",
+  "joke9q": "What is a snowman's favorite breakfast?",
+  "joke9a": "Ice Krispies! Ho ho ho!",
+  "fact0": "My reindeer are named Dasher, Dancer, Prancer, Vixen, Comet, Cupid, Donner, and Blitzen. They love eating carrots!",
+  "fact1": "Mrs. Claus bakes the best gingerbread cookies at the North Pole. I always sneak one before they cool down!",
+  "fact2": "My elves work all year long in the toy workshop. Their favorite song to sing while they work is Jingle Bells!",
+  "fact3": "At the North Pole it is so cold that even the snowmen wear sweaters! Ho ho ho!",
+  "fact4": "My sleigh runs on Christmas magic. The more people are kind to each other, the faster it flies!",
+  "fact5": "On Christmas Eve I visit homes all around the whole world in just one night. That takes a lot of cookies!",
+  "fact6": "My favorite snack is warm chocolate chip cookies with a big glass of cold milk.",
+  "fact7": "The elves keep a giant map of every home in the world, so I never get lost on Christmas Eve!",
+  "cd_0": "It's Christmas Day! Ho ho ho! Merry Christmas! I hope you love your presents!",
+  "cd_1": "Christmas is tomorrow! Tonight is Christmas Eve, so get to bed early. I'm on my way! Ho ho ho!",
+  "cd_n": "There are {D} days until Christmas! The elves and I are working very hard to get ready. Ho ho ho!",
+  "cd_far": "Christmas is coming! The elves and I are already busy getting ready. Ho ho ho!",
+  "list1": "Let me check my list, {N}. Hmm, let's see.",
+  "list2": "Checking it twice.",
+  "list3": "Great news! {N}, you are on the Nice List! Ho ho ho! Keep being kind, helping out at home, and being nice to each other!",
+  "wish0": "Ho ho ho! What a wonderful wish! I'll tell my elves to get to work on it right away. Remember to be kind, and go to sleep early on Christmas Eve!",
+  "wish1": "Oh ho ho, that sounds like a terrific present! I'm writing it down on my list right now.",
+  "wish2": "What a great idea! My elves love making presents like that. Now don't forget to leave some cookies out for me!",
+  "reindeer": "My reindeer are the best flyers in the whole world! Dasher, Dancer, Prancer, Vixen, Comet, Cupid, Donner, and Blitzen. They pull my sleigh across the sky with Christmas magic!",
+  "elves": "My elves are busy, busy, busy! They build toys, wrap presents, and sing songs all day long in the workshop. Ho ho ho!",
+  "cookies": "I love cookies and milk! Chocolate chip are my favorite. And please leave a carrot for the reindeer. They get hungry too!",
+  "age": "How old am I? Ho ho ho! I've been delivering presents for a very, very long time. Let's just say I'm older than the tallest Christmas tree!",
+  "home": "I live at the North Pole, where it snows all year long! My house is right next to the toy workshop.",
+  "mrs": "Mrs. Claus says hello! She's baking gingerbread cookies right now. The whole North Pole smells delicious!",
+  "real": "Ho ho ho! I'm as real as the magic of Christmas in your heart!",
+  "chimney": "No chimney? No problem! A little bit of Christmas magic helps me get into every home. Ho ho ho!",
+  "love": "Aww, thank you, {N}! Santa loves you too! Ho ho ho!",
+  "yes": "Ho ho ho! I knew it! I've heard such wonderful things about you!",
+  "no": "That's okay! Everyone makes mistakes. There's still time to be extra kind and helpful before Christmas!",
+  "default": "Ho ho ho! That's very interesting, {N}! You can tell me what you want for Christmas, or ask me about my reindeer, my elves, or Mrs. Claus!",
+  "mic_miss": "Ho ho ho! I didn't quite hear you. Tap the button and try again!",
+  "howlook": "Ho ho ho! How do I look? Merry Christmas!",
+  "howsound": "Ho ho ho! How do I sound? Merry Christmas!"
+};
+const NAMES = { both: 'Chandler and Simone', chandler: 'Chandler', simone: 'Simone', friend: 'my friend' };
+const $ = s => document.querySelector(s);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const log = m => { $('#log').textContent += m + '\n'; $('#log').scrollTop = 1e9; };
+const status = m => { $('#status').textContent = m; };
+
+function daysUntilChristmas() {
+  const now = new Date(); const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let x = new Date(now.getFullYear(), 11, 25); if (today > x) x = new Date(now.getFullYear() + 1, 11, 25);
+  return Math.round((x - today) / 86400000);
+}
+/* Every recording the Santa page can use */
+function allItems() {
+  const items = [];
+  const maxDay = Math.min(30, daysUntilChristmas());
+  for (const [id, text] of Object.entries(LINES)) {
+    if (id === 'cd_n') { for (let d = 2; d <= maxDay; d++) items.push([`cd_${d}`, text.replace('{D}', d)]); }
+    else if (text.includes('{N}')) { for (const [k, n] of Object.entries(NAMES)) items.push([`${id}__${k}`, text.replace(/\{N\}/g, n)]); }
+    else items.push([id, text]);
+  }
+  return items;
+}
+
+/* ---------- saved recordings (IndexedDB) ---------- */
+let dbp = null;
+function db() {
+  if (!dbp) dbp = new Promise((ok, bad) => {
+    const r = indexedDB.open('santa-voice', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('clips');
+    r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error);
+  });
+  return dbp;
+}
+async function dbDo(mode, fn) {
+  const d = await db();
+  return new Promise((ok, bad) => { const tx = d.transaction('clips', mode); const req = fn(tx.objectStore('clips')); tx.oncomplete = () => ok(req && req.result); tx.onerror = () => bad(tx.error); });
+}
+const getClip = k => dbDo('readonly', s => s.get(k));
+const putClip = (k, v) => dbDo('readwrite', s => s.put(v, k));
+const clearClips = () => dbDo('readwrite', s => s.clear());
+
+function voiceName() { return $('#voice').value === '__custom' ? $('#customVoice').value.trim() : $('#voice').value; }
+function settingsTag() {
+  const s = voiceName() + '|' + $('#model').value.trim() + '|' + $('#style').value.trim();
+  let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return voiceName() + ':' + (h >>> 0).toString(36);
+}
+$('#voice').onchange = () => { $('#customVoice').style.display = $('#voice').value === '__custom' ? 'block' : 'none'; };
+
+/* ---------- talking to Gemini ---------- */
+let formatIdx = 0;
+class StopError extends Error {}
+function bodies(text) {
+  const style = $('#style').value.trim();
+  const v = { prebuiltVoiceConfig: { voiceName: voiceName() } };
+  return [
+    // exactly the layout of your Gemini code: one voice, "## Transcript:" plus a style
+    { contents: [{ role: 'user', parts: [{ text: `## Transcript:\n${text}`, speechMetadata: { style } }] }],
+      generationConfig: { temperature: 0.8, responseModalities: ['AUDIO'], speechConfig: { voiceConfig: v } } },
+    // backup: style attached with a speaker name
+    { contents: [{ role: 'user', parts: [{ text, speechMetadata: { speaker: 'Santa', style } }] }],
+      generationConfig: { temperature: 0.8, responseModalities: ['AUDIO'], speechConfig: { voiceConfig: v } } },
+    // backup: style written into the request
+    { contents: [{ role: 'user', parts: [{ text: `${style}\nRead the following aloud exactly as written, and say nothing else:\n${text}` }] }],
+      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: v } } }
+  ];
+}
+async function tts(text) {
+  const key = $('#key').value.trim();
+  if (!key) throw new StopError('Paste your Gemini API key first.');
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent($('#model').value.trim())}:generateContent`;
+  let tries = 0;
+  while (true) {
+    tries++;
+    let res, data;
+    try {
+      res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(bodies(text)[formatIdx]) });
+      data = await res.json().catch(() => ({}));
+    } catch (e) {
+      if (tries > 3) throw new StopError('Could not reach Google. Check your internet connection.');
+      await sleep(5000); continue;
+    }
+    if (res.ok) {
+      const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+      const audio = parts.filter(p => p.inlineData && p.inlineData.data);
+      if (audio.length) {
+        const rate = +((audio[0].inlineData.mimeType || '').match(/rate=(\d+)/) || [0, 24000])[1];
+        const chunks = audio.map(p => { const b = atob(p.inlineData.data); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new Int16Array(u.buffer, 0, u.length >> 1); });
+        const pcm = new Int16Array(chunks.reduce((n, c) => n + c.length, 0)); let o = 0; for (const c of chunks) { pcm.set(c, o); o += c.length; }
+        return { pcm, rate };
+      }
+      if (tries > 3) throw new Error('Google sent back no audio for this line.');
+      await sleep(2000); continue;
+    }
+    const msg = (data.error && data.error.message) || res.statusText;
+    if (res.status === 400) {
+      if (formatIdx < 2) { formatIdx++; continue; }
+      throw new StopError('Google rejected the request: ' + msg);
+    }
+    if (res.status === 401 || res.status === 403) throw new StopError('Your API key was not accepted: ' + msg);
+    if (res.status === 404) throw new StopError('Google could not find that model name. ' + msg);
+    if (res.status === 429) {
+      if (/per ?day|PerDay|daily/i.test(msg) || /PerDay/.test(JSON.stringify(data))) throw new StopError("Google's daily limit for your key is used up. Your recordings are saved. Come back tomorrow and click Record again, or click Make the files now.");
+      const info = ((data.error && data.error.details) || []).find(d => d.retryDelay);
+      const wait = info ? parseFloat(info.retryDelay) * 1000 + 1000 : 30000;
+      status(`Google asked us to slow down. Waiting ${Math.round(wait / 1000)} seconds…`);
+      if (tries > 8) throw new StopError("Google keeps saying slow down. Your recordings are saved. Try again later.");
+      await sleep(wait); continue;
+    }
+    if (tries > 3) throw new Error(msg);
+    await sleep(8000);
+  }
+}
+
+/* ---------- preview ---------- */
+let actx = null;
+function play(pcm, rate) {
+  actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+  const buf = actx.createBuffer(1, pcm.length, rate); const ch = buf.getChannelData(0);
+  for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+  const s = actx.createBufferSource(); s.buffer = buf; s.connect(actx.destination); s.start();
+}
+$('#preview').onclick = async () => {
+  $('#preview').disabled = true; status('Asking Google for a sample… (this can take 10–20 seconds)');
+  try {
+    const item = allItems().find(([id]) => id === 'greet__both');
+    const c = await tts(item[1]);
+    await putClip(settingsTag() + '|' + item[0], c);
+    play(c.pcm, c.rate);
+    status('🔊 Playing! If you like it, click "Record all of Santa\'s lines". If not, try another voice or change the description.');
+  } catch (e) { status('⚠️ ' + e.message); }
+  $('#preview').disabled = false;
+};
+
+/* ---------- record everything ---------- */
+let stopping = false;
+$('#stop').onclick = () => { stopping = true; status('Pausing after this line…'); };
+$('#make').onclick = async () => {
+  stopping = false;
+  $('#make').disabled = $('#preview').disabled = true; $('#stop').disabled = false;
+  const items = allItems(), tag = settingsTag();
+  $('#bar').max = items.length;
+  let done = 0;
+  try {
+    for (const [id, text] of items) {
+      if (stopping) { status('Paused. Click Record to continue.'); break; }
+      if (!(await getClip(tag + '|' + id))) {
+        status(`Recording line ${done + 1} of ${items.length}…`);
+        try { await putClip(tag + '|' + id, await tts(text)); log('✔ ' + text); }
+        catch (e) { if (e instanceof StopError) throw e; log('✖ skipped (' + e.message + '): ' + text); }
+      }
+      done++; $('#bar').value = done;
+    }
+    if (done === items.length) status('🎉 All done! Click "Make the files".');
+  } catch (e) { status('⚠️ ' + e.message); }
+  $('#make').disabled = $('#preview').disabled = false; $('#stop').disabled = true; $('#build').disabled = false;
+};
+
+/* ---------- build santa-voice.mp3 + santa-voice.json ---------- */
+$('#build').onclick = async () => {
+  status('Putting the recordings together…');
+  const tag = settingsTag(), items = allItems();
+  const clips = [];
+  for (const [id] of items) { const c = await getClip(tag + '|' + id); if (c) clips.push([id, c]); }
+  if (!clips.length) return status('No recordings yet. Click Record first.');
+  const rate = clips[0][1].rate, gap = Math.round(rate * 0.5);
+  const total = clips.reduce((n, [, c]) => n + c.pcm.length + gap, 0);
+  const pcm = new Int16Array(total), sprite = {};
+  let pos = 0;
+  for (const [id, c] of clips) {
+    sprite[id] = [+(pos / rate).toFixed(3), +(c.pcm.length / rate + 0.1).toFixed(3)];
+    pcm.set(c.pcm, pos); pos += c.pcm.length + gap;
+  }
+  let blob, name = 'santa-voice.mp3';
+  if (window.lamejs) {
+    const enc = new lamejs.Mp3Encoder(1, rate, 64), out = [];
+    for (let i = 0; i < pcm.length; i += 1152) { const b = enc.encodeBuffer(pcm.subarray(i, i + 1152)); if (b.length) out.push(new Uint8Array(b)); if (i % (1152 * 400) === 0) await sleep(0); }
+    const end = enc.flush(); if (end.length) out.push(new Uint8Array(end));
+    blob = new Blob(out, { type: 'audio/mpeg' });
+  } else {
+    status('Could not load the MP3 maker, so making a WAV file instead (rename it santa-voice.mp3 before uploading).');
+    const h = new DataView(new ArrayBuffer(44)), w = (o, s) => [...s].forEach((ch, i) => h.setUint8(o + i, ch.charCodeAt(0)));
+    w(0, 'RIFF'); h.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE'); w(12, 'fmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
+    h.setUint32(24, rate, true); h.setUint32(28, rate * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, pcm.length * 2, true);
+    blob = new Blob([h, pcm], { type: 'audio/wav' }); name = 'santa-voice.wav';
+  }
+  const json = new Blob([JSON.stringify(sprite)], { type: 'application/json' });
+  const dl = $('#downloads'); dl.innerHTML = '';
+  for (const [b, n] of [[blob, name], [json, 'santa-voice.json']]) { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = n; a.textContent = '⬇ ' + n; dl.append(a); }
+  status(`✅ ${clips.length} of ${items.length} lines are in the files. Download both and upload them to GitHub, replacing the old ones.`);
+};
+$('#clear').onclick = async () => { if (confirm('Erase all saved recordings from this browser?')) { await clearClips(); status('Erased. Ready to start fresh.'); $('#bar').value = 0; } };
+</script>
+</body>
+</html>

@@ -71,6 +71,23 @@
   .card input { width:100%; font:inherit; font-size:19px; padding:12px; border-radius:12px; border:3px solid #ddd; margin-bottom:14px; text-align:center; }
   .card button { width:100%; font-size:21px; }
   .note { font-size:13px; color:#8a6d63; margin-top:12px !important; }
+
+  /* photo mode */
+  #photoWrap { position:relative; width:100%; animation:bob 4s ease-in-out infinite;
+               filter:drop-shadow(0 12px 18px rgba(0,0,0,.45)); touch-action:manipulation; }
+  #photoWrap[hidden] { display:none; }
+  #photoWrap.laugh { animation:laugh .2s ease-in-out infinite; }
+  #photoWrap img { display:block; width:100%; height:auto; border-radius:22px; user-select:none; -webkit-user-drag:none; }
+  #gap, #photoJaw { position:absolute; inset:0; width:100%; height:100%; }
+  #gap { background:#2a0909; }
+  #photoJaw { will-change:transform; }
+  #photoWrap.calibrating { cursor:crosshair; outline:5px dashed var(--gold); outline-offset:5px; border-radius:22px; }
+  .dot { position:absolute; width:16px; height:16px; margin:-8px 0 0 -8px; border-radius:50%;
+         background:var(--gold); border:3px solid #fff; pointer-events:none; }
+
+  .settings { display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center; justify-content:center;
+              width:min(620px,94vw); font-size:15px; color:#cfe0ff; }
+  .settings select { font:inherit; font-size:15px; padding:6px 8px; border-radius:10px; max-width:260px; }
 </style>
 </head>
 <body>
@@ -80,9 +97,9 @@
   <div class="card">
     <h2>🎅 Santa is napping!</h2>
     <p>Type your name (or everyone's names) so Santa knows who he's talking to.</p>
-    <input id="nameInput" placeholder="Your name(s)" autocomplete="off">
+    <input id="nameInput" value="Chandler and Simone" placeholder="Your name(s)" autocomplete="off">
     <button id="wake" class="green">Wake up Santa! 🔔</button>
-    <p class="note">Turn your sound up! Works best in Chrome or Edge.</p>
+    <p class="note">Turn your sound up! 🔊</p>
   </div>
 </div>
 
@@ -172,6 +189,11 @@
       <circle cx="336" cy="132" r="20" fill="url(#fur)" stroke="#dde2e9" stroke-width="1.5"/>
       <rect x="100" y="122" width="200" height="40" rx="20" fill="url(#fur)" stroke="#dde2e9" stroke-width="1.5"/>
     </svg>
+    <div id="photoWrap" hidden>
+      <img id="photoBase" alt="Santa Claus">
+      <div id="gap"></div>
+      <img id="photoJaw" alt="">
+    </div>
     <div id="stamp">✔ NICE LIST<small id="stampName"></small></div>
   </div>
 
@@ -191,52 +213,248 @@
     <button id="btnCount" class="green">📅 Days Until Christmas</button>
     <button id="btnLaugh">🎅 Ho Ho Ho!</button>
   </div>
-  <button class="small-link" id="changeNames">Change names</button>
+  <div class="settings">
+    <label>🎙️ Santa's voice: <select id="voiceSel"></select></label>
+    <button class="small-link" id="photoSetup" hidden>📷 Line up Santa's mouth</button>
+    <button class="small-link" id="changeNames">Change names</button>
+  </div>
 </main>
 
 <script>
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
-const bubble = $('#bubble'), santaSvg = $('#santa'), mouth = $('#mouth'), tongue = $('#tongue'), jaw = $('#jaw');
+const bubble = $('#bubble'), mouth = $('#mouth'), tongue = $('#tongue'), jaw = $('#jaw');
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-let names = '';
-const N = () => names || 'my friend';
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
 
-/* ---------- voice ---------- */
+/* Everything Santa says. Lines with {N} are recorded for each name choice below. */
+const LINES = {
+  "greet": "Ho ho ho! Merry Christmas, {N}! It's me, Santa Claus, all the way from the North Pole. Have you been good this year?",
+  "laugh": "Ho ho ho! Ho ho ho! Merry Christmas!",
+  "joke0q": "What do you call an elf who sings?",
+  "joke0a": "A wrapper! Ho ho ho!",
+  "joke1q": "Why does Santa go down the chimney?",
+  "joke1a": "Because it soots him! Ho ho ho!",
+  "joke2q": "How do sheep say Merry Christmas?",
+  "joke2a": "Fleece Navidad! Ho ho ho!",
+  "joke3q": "What do elves learn in school?",
+  "joke3a": "The elf-abet! Ho ho ho!",
+  "joke4q": "Why was the Christmas tree so bad at knitting?",
+  "joke4a": "It kept dropping its needles! Ho ho ho!",
+  "joke5q": "What do reindeer hang on their Christmas trees?",
+  "joke5a": "Horn-aments! Ho ho ho!",
+  "joke6q": "What do you get if you cross a snowman and a vampire?",
+  "joke6a": "Frostbite! Ho ho ho!",
+  "joke7q": "Why did the gingerbread man go to the doctor?",
+  "joke7a": "Because he was feeling crummy! Ho ho ho!",
+  "joke8q": "What did one snowman say to the other snowman?",
+  "joke8a": "Do you smell carrots? Ho ho ho!",
+  "joke9q": "What is a snowman's favorite breakfast?",
+  "joke9a": "Ice Krispies! Ho ho ho!",
+  "fact0": "My reindeer are named Dasher, Dancer, Prancer, Vixen, Comet, Cupid, Donner, and Blitzen. They love eating carrots!",
+  "fact1": "Mrs. Claus bakes the best gingerbread cookies at the North Pole. I always sneak one before they cool down!",
+  "fact2": "My elves work all year long in the toy workshop. Their favorite song to sing while they work is Jingle Bells!",
+  "fact3": "At the North Pole it is so cold that even the snowmen wear sweaters! Ho ho ho!",
+  "fact4": "My sleigh runs on Christmas magic. The more people are kind to each other, the faster it flies!",
+  "fact5": "On Christmas Eve I visit homes all around the whole world in just one night. That takes a lot of cookies!",
+  "fact6": "My favorite snack is warm chocolate chip cookies with a big glass of cold milk.",
+  "fact7": "The elves keep a giant map of every home in the world, so I never get lost on Christmas Eve!",
+  "cd_0": "It's Christmas Day! Ho ho ho! Merry Christmas! I hope you love your presents!",
+  "cd_1": "Christmas is tomorrow! Tonight is Christmas Eve, so get to bed early. I'm on my way! Ho ho ho!",
+  "cd_n": "There are {D} days until Christmas! The elves and I are working very hard to get ready. Ho ho ho!",
+  "cd_far": "Christmas is coming! The elves and I are already busy getting ready. Ho ho ho!",
+  "list1": "Let me check my list, {N}. Hmm, let's see.",
+  "list2": "Checking it twice.",
+  "list3": "Great news! {N}, you are on the Nice List! Ho ho ho! Keep being kind, helping out at home, and being nice to each other!",
+  "wish0": "Ho ho ho! What a wonderful wish! I'll tell my elves to get to work on it right away. Remember to be kind, and go to sleep early on Christmas Eve!",
+  "wish1": "Oh ho ho, that sounds like a terrific present! I'm writing it down on my list right now.",
+  "wish2": "What a great idea! My elves love making presents like that. Now don't forget to leave some cookies out for me!",
+  "reindeer": "My reindeer are the best flyers in the whole world! Dasher, Dancer, Prancer, Vixen, Comet, Cupid, Donner, and Blitzen. They pull my sleigh across the sky with Christmas magic!",
+  "elves": "My elves are busy, busy, busy! They build toys, wrap presents, and sing songs all day long in the workshop. Ho ho ho!",
+  "cookies": "I love cookies and milk! Chocolate chip are my favorite. And please leave a carrot for the reindeer. They get hungry too!",
+  "age": "How old am I? Ho ho ho! I've been delivering presents for a very, very long time. Let's just say I'm older than the tallest Christmas tree!",
+  "home": "I live at the North Pole, where it snows all year long! My house is right next to the toy workshop.",
+  "mrs": "Mrs. Claus says hello! She's baking gingerbread cookies right now. The whole North Pole smells delicious!",
+  "real": "Ho ho ho! I'm as real as the magic of Christmas in your heart!",
+  "chimney": "No chimney? No problem! A little bit of Christmas magic helps me get into every home. Ho ho ho!",
+  "love": "Aww, thank you, {N}! Santa loves you too! Ho ho ho!",
+  "yes": "Ho ho ho! I knew it! I've heard such wonderful things about you!",
+  "no": "That's okay! Everyone makes mistakes. There's still time to be extra kind and helpful before Christmas!",
+  "default": "Ho ho ho! That's very interesting, {N}! You can tell me what you want for Christmas, or ask me about my reindeer, my elves, or Mrs. Claus!",
+  "mic_miss": "Ho ho ho! I didn't quite hear you. Tap the button and try again!",
+  "howlook": "Ho ho ho! How do I look? Merry Christmas!",
+  "howsound": "Ho ho ho! How do I sound? Merry Christmas!"
+};
+/* Where each recorded line starts and how long it is, inside santa-voice.mp3 (loaded from santa-voice.json) */
+let SPRITE = {};
+const NAME_VARIANTS = { both: 'Chandler and Simone', chandler: 'Chandler', simone: 'Simone', friend: 'my friend' };
+
+let names = 'Chandler and Simone';
+const N = () => names || 'my friend';
+function nameKey() {
+  const n = names.toLowerCase(), c = n.includes('chandler'), s = n.includes('simone');
+  return c && s ? 'both' : c ? 'chandler' : s ? 'simone' : 'friend';
+}
+
+/* ---------- recorded voice (santa-voice.mp3) ---------- */
+const AC = window.AudioContext || window.webkitAudioContext;
+let actx = null, analyser = null, sprite = null, curSrc = null, clipPlaying = false, tdBuf = null;
+let useRecorded = store.get('santaVoice') ? store.get('santaVoice') === '__rec__' : true;
+const hasRecorded = () => !!(sprite && useRecorded);
+
+async function loadRecordedVoice() {
+  if (!AC) return;
+  try {
+    actx = new AC();
+    analyser = actx.createAnalyser(); analyser.fftSize = 1024; analyser.connect(actx.destination);
+    tdBuf = new Uint8Array(analyser.fftSize);
+    const j = await fetch('santa-voice.json');
+    if (!j.ok) throw new Error('no voice map');
+    SPRITE = await j.json();
+    const r = await fetch('santa-voice.mp3');
+    if (!r.ok) throw new Error('no voice file');
+    const ab = await r.arrayBuffer();
+    sprite = await new Promise((ok, bad) => actx.decodeAudioData(ab, ok, bad));
+  } catch (e) { sprite = null; }
+  fillVoices();
+}
+
+/* ---------- device voice (backup) ---------- */
 const hasTTS = 'speechSynthesis' in window;
 let voice = null;
+const isNatural = v => v && /Natural|Neural|Online|Premium|Enhanced/i.test(v.name);
+function englishVoices() { return hasTTS ? speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)) : []; }
 function pickVoice() {
-  if (!hasTTS) return null;
-  const all = speechSynthesis.getVoices();
-  const en = all.filter(v => /^en/i.test(v.lang));
-  const prefs = [/Google UK English Male/i, /Daniel/i, /Fred/i, /Ralph/i, /Alex/i, /Guy/i, /Ryan/i, /David/i, /Mark/i, /George/i, /\bMale\b/i];
+  const en = englishVoices();
+  const saved = store.get('santaVoice');
+  if (saved) { const v = en.find(v => v.name === saved); if (v) return v; }
+  const prefs = [
+    /Christopher.*Natural/i, /Guy.*Natural/i, /Davis.*Natural/i, /Roger.*Natural/i, /Eric.*Natural/i,
+    /Ryan.*Natural/i, /Andrew.*Natural/i, /Brian.*Natural/i, /Natural.*Male/i,
+    /Daniel.*(Premium|Enhanced)/i, /Google UK English Male/i, /Daniel/i, /Ralph/i, /Alex/i, /Fred/i,
+    /Guy/i, /Ryan/i, /David/i, /Mark/i, /George/i, /\bMale\b/i
+  ];
   for (const p of prefs) { const v = en.find(v => p.test(v.name)); if (v) return v; }
-  return en[0] || all[0] || null;
+  return en[0] || null;
 }
-if (hasTTS) { voice = pickVoice(); speechSynthesis.onvoiceschanged = () => { voice = pickVoice(); }; }
+const voiceSel = $('#voiceSel');
+function fillVoices() {
+  voice = pickVoice();
+  voiceSel.innerHTML = '';
+  const add = (value, label) => { const o = document.createElement('option'); o.value = value; o.textContent = label; voiceSel.append(o); };
+  if (sprite) add('__rec__', "🎅 Santa's real voice (best)");
+  for (const v of englishVoices()) add(v.name, (isNatural(v) ? '⭐ ' : '') + v.name.replace(/^Microsoft /, '').replace(/ - English.*$/, ''));
+  if (!voiceSel.options.length) add('', 'Default voice');
+  voiceSel.value = hasRecorded() ? '__rec__' : (voice ? voice.name : voiceSel.options[0].value);
+}
+voiceSel.onchange = () => {
+  if (voiceSel.value === '__rec__') { useRecorded = true; store.set('santaVoice', '__rec__'); }
+  else { useRecorded = false; voice = englishVoices().find(v => v.name === voiceSel.value) || voice; store.set('santaVoice', voice && voice.name); }
+  say('howsound');
+};
+if (hasTTS) { speechSynthesis.onvoiceschanged = fillVoices; }
+fillVoices();
+loadRecordedVoice();
+
+/* ---------- photo mode (put santa.jpg next to this file) ---------- */
+const photoWrap = $('#photoWrap'), photoBase = $('#photoBase'), photoJaw = $('#photoJaw'), gapEl = $('#gap');
+let photoMode = false;
+let photoCfg = store.get('santaPhotoCfg');            // { mx, my, cy } as fractions of the photo
+const fig = () => photoMode ? photoWrap : $('#santa');
+
+function applyPhotoCfg() {
+  if (!photoCfg) return;
+  const { mx, my, cy } = photoCfg;
+  const ratio = photoBase.naturalWidth / photoBase.naturalHeight || 1;
+  const ry = Math.max(0.04, cy - my);
+  const rx = Math.min(0.3, (ry / ratio) * 0.7);
+  const pts = [];
+  for (let i = 0; i <= 24; i++) {
+    const a = Math.PI * i / 24;
+    pts.push(`${((mx + rx * Math.cos(a)) * 100).toFixed(2)}% ${((my + ry * Math.sin(a)) * 100).toFixed(2)}%`);
+  }
+  const poly = `polygon(${pts.join(',')})`;
+  photoJaw.style.clipPath = photoJaw.style.webkitClipPath = poly;
+  gapEl.style.clipPath = gapEl.style.webkitClipPath = poly;
+}
+function jawDropPx() { return photoCfg ? (photoCfg.cy - photoCfg.my) * photoWrap.clientHeight * 0.16 : 0; }
+
+function tryPhoto(srcs) {
+  if (!srcs.length) return;
+  const img = new Image();
+  img.onload = () => {
+    photoBase.src = photoJaw.src = img.src;
+    $('#santa').style.display = 'none';
+    photoWrap.hidden = false; photoMode = true;
+    $('#photoSetup').hidden = false;
+    photoBase.onload = applyPhotoCfg; applyPhotoCfg();
+  };
+  img.onerror = () => tryPhoto(srcs.slice(1));
+  img.src = srcs[0];
+}
+tryPhoto(['santa.jpg', 'santa.jpeg', 'santa.png', 'santa.webp']);
+
+let calib = null;
+function startCalibration() {
+  stopAll(); sayId++;
+  calib = { step: 1 };
+  photoWrap.querySelectorAll('.dot').forEach(d => d.remove());
+  photoWrap.classList.add('calibrating');
+  photoJaw.style.clipPath = photoJaw.style.webkitClipPath = 'inset(100%)';
+  gapEl.style.clipPath = gapEl.style.webkitClipPath = 'inset(100%)';
+  bubble.textContent = '📷 Tap the middle of Santa\'s mouth (where his lips meet).';
+}
+photoWrap.addEventListener('click', e => {
+  if (!calib) return;
+  const r = photoWrap.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  const dot = document.createElement('div'); dot.className = 'dot';
+  dot.style.left = (x * 100) + '%'; dot.style.top = (y * 100) + '%'; photoWrap.append(dot);
+  if (calib.step === 1) {
+    calib = { step: 2, mx: x, my: y };
+    bubble.textContent = '📷 Now tap the bottom of his chin (or the bottom of his beard).';
+  } else {
+    photoCfg = { mx: calib.mx, my: calib.my, cy: Math.max(y, calib.my + 0.05) };
+    calib = null;
+    store.set('santaPhotoCfg', photoCfg);
+    photoWrap.classList.remove('calibrating');
+    setTimeout(() => photoWrap.querySelectorAll('.dot').forEach(d => d.remove()), 600);
+    applyPhotoCfg();
+    say('howlook');
+  }
+});
 
 /* ---------- mouth animation ---------- */
 let speaking = false, open = 0, target = 0, nextFlap = 0;
 function animate(t) {
-  if (speaking) {
+  if (clipPlaying && analyser) {                       // follow the real loudness of Santa's voice
+    analyser.getByteTimeDomainData(tdBuf);
+    let s = 0; for (let i = 0; i < tdBuf.length; i++) { const v = (tdBuf[i] - 128) / 128; s += v * v; }
+    const rms = Math.sqrt(s / tdBuf.length);
+    target = Math.min(1, Math.max(0, (rms - 0.015) * 5.5));
+  } else if (speaking) {                               // device voice: flap naturally
     if (t > nextFlap) {
       target = Math.random() < 0.15 ? 0.05 : 0.35 + Math.random() * 0.65;
       nextFlap = t + 70 + Math.random() * 90;
     }
   } else target = 0;
-  open += (target - open) * 0.35;
+  open += (target - open) * 0.45;
   const ry = 2 + open * 14, cy = 272 + open * 5;
   mouth.setAttribute('ry', ry.toFixed(2));
   mouth.setAttribute('cy', cy.toFixed(2));
   tongue.setAttribute('cy', (cy + ry * 0.5).toFixed(2));
   tongue.setAttribute('ry', Math.max(0, (ry - 5) * 0.35).toFixed(2));
   jaw.setAttribute('transform', `translate(0 ${(open * 6).toFixed(2)})`);
+  if (photoMode && !calib) photoJaw.style.transform = `translateY(${(open * jawDropPx()).toFixed(1)}px)`;
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
 
-/* ---------- blinking ---------- */
+/* ---------- blinking (cartoon) ---------- */
 (function blinkLoop() {
   setTimeout(() => {
     document.querySelectorAll('.eye').forEach(e => e.classList.add('blink'));
@@ -246,34 +464,82 @@ requestAnimationFrame(animate);
 })();
 
 /* ---------- speaking ---------- */
-let sayId = 0;
-function say(text) {
-  const id = ++sayId;
-  bubble.textContent = text;
+let sayId = 0, laughTimer = null;
+function stopAll() {
+  if (curSrc) { try { curSrc.onended = null; curSrc.stop(); } catch (e) {} curSrc = null; }
+  clipPlaying = false;
   if (hasTTS) speechSynthesis.cancel();
-  const parts = (text.match(/[^.!?]+[.!?]*/g) || [text]).map(s => s.trim()).filter(Boolean);
+  speaking = false;
+  clearTimeout(laughTimer); fig().classList.remove('laugh');
+}
 
+/* Turn a line id into the words to show and the recording to play */
+function lineFor(id, vars = {}) {
+  const tpl = LINES[id] || id;
+  let text, audioId = null;
+  if (tpl.includes('{N}')) {
+    const k = nameKey();
+    if (hasRecorded()) { text = tpl.replace(/\{N\}/g, NAME_VARIANTS[k]); audioId = `${id}__${k}`; }
+    else text = tpl.replace(/\{N\}/g, N());
+  } else { text = tpl; if (hasRecorded()) audioId = id; }
+  for (const [k, v] of Object.entries(vars)) text = text.replace(`{${k}}`, v);
+  if (audioId && !SPRITE[audioId]) audioId = null;
+  return { text, audioId };
+}
+function say(id, vars) { const { text, audioId } = lineFor(id, vars); return sayRaw(text, audioId); }
+
+function sayRaw(text, audioId) {
+  const id = ++sayId;
+  stopAll();
+  bubble.textContent = text;
+  if (audioId && sprite && actx) return playClip(audioId, id, text);
+  return ttsSay(text, id);
+}
+
+function playClip(audioId, id, text) {
+  return new Promise(resolve => {
+    if (actx.state === 'suspended') actx.resume();
+    const [start, dur] = SPRITE[audioId];
+    const src = actx.createBufferSource();
+    src.buffer = sprite; src.connect(analyser);
+    curSrc = src; clipPlaying = true;
+    if (/^ho,? ho/i.test(text)) {
+      fig().classList.add('laugh');
+      laughTimer = setTimeout(() => fig().classList.remove('laugh'), audioId === 'laugh' ? dur * 1000 : 1500);
+    }
+    src.onended = () => {
+      if (id !== sayId) return;
+      curSrc = null; clipPlaying = false; clearTimeout(laughTimer); fig().classList.remove('laugh');
+      resolve();
+    };
+    src.start(0, start, dur);
+  });
+}
+
+function ttsSay(text, id) {
+  const parts = (text.match(/[^.!?]+[.!?]*/g) || [text]).map(s => s.trim()).filter(Boolean);
   return new Promise(resolve => {
     let i = 0;
-    const done = () => { speaking = false; santaSvg.classList.remove('laugh'); resolve(); };
+    const done = () => { speaking = false; fig().classList.remove('laugh'); resolve(); };
     const next = () => {
-      if (id !== sayId) return;            // a newer message took over
+      if (id !== sayId) return;
       if (i >= parts.length) return done();
       const part = parts[i++];
       const laughing = /ho,? ho/i.test(part);
-      if (!hasTTS) {                        // no voice available: just animate
-        speaking = true; if (laughing) santaSvg.classList.add('laugh');
-        setTimeout(() => { speaking = false; santaSvg.classList.remove('laugh'); setTimeout(next, 150); }, part.length * 65);
+      if (!hasTTS) {
+        speaking = true; if (laughing) fig().classList.add('laugh');
+        setTimeout(() => { speaking = false; fig().classList.remove('laugh'); setTimeout(next, 150); }, part.length * 65);
         return;
       }
       const u = new SpeechSynthesisUtterance(part);
       if (voice) u.voice = voice;
-      u.pitch = 0.6; u.rate = laughing ? 0.8 : 0.9; u.volume = 1;
-      u.onstart = () => { speaking = true; if (laughing) santaSvg.classList.add('laugh'); };
+      const natural = isNatural(voice);
+      u.pitch = natural ? 0.8 : 0.6; u.rate = laughing ? 0.82 : (natural ? 0.92 : 0.9); u.volume = 1;
+      u.onstart = () => { speaking = true; if (laughing) fig().classList.add('laugh'); };
       u.onboundary = () => { target = 1; nextFlap = performance.now() + 80; };
       u.onend = u.onerror = () => {
         if (id !== sayId) return;
-        speaking = false; santaSvg.classList.remove('laugh');
+        speaking = false; fig().classList.remove('laugh');
         setTimeout(next, 140);
       };
       speechSynthesis.speak(u);
@@ -282,41 +548,17 @@ function say(text) {
   });
 }
 
-/* ---------- Santa's material ---------- */
-const jokes = [
-  ['What do you call an elf who sings?', 'A wrapper!'],
-  ['Why does Santa go down the chimney?', 'Because it soots him!'],
-  ['How do sheep say Merry Christmas?', 'Fleece Navidad!'],
-  ['What do elves learn in school?', 'The elf-abet!'],
-  ['Why was the Christmas tree bad at knitting?', 'It kept dropping its needles!'],
-  ['What do reindeer hang on their Christmas trees?', 'Horn-aments!'],
-  ['What do you get if you cross a snowman and a vampire?', 'Frostbite!'],
-  ['What is a snowman\'s favorite snack?', 'Ice Krispie treats!'],
-  ['Why did the gingerbread man go to the doctor?', 'He was feeling crummy!'],
-  ['What did one snowman say to the other snowman?', 'Do you smell carrots?']
-];
-const facts = [
-  'My reindeer are named Dasher, Dancer, Prancer, Vixen, Comet, Cupid, Donner, and Blitzen. They love eating carrots!',
-  'Mrs. Claus bakes the best gingerbread cookies at the North Pole. I always sneak one before it cools down!',
-  'My elves work all year long in the toy workshop. Their favorite song to sing while working is Jingle Bells!',
-  'At the North Pole it is so cold that even the snowmen wear sweaters! Ho ho ho!',
-  'My sleigh runs on Christmas magic. The more people believe and are kind to each other, the faster it flies!',
-  'On Christmas Eve I visit homes all around the whole world in just one night. That takes a LOT of cookies!',
-  'My favorite snack is warm chocolate chip cookies with a big glass of cold milk.',
-  'The elves keep a giant map of every home in the world so I never get lost on Christmas Eve!'
-];
-
-async function greet() {
-  await say(`Ho ho ho! Merry Christmas, ${N()}! It's me, Santa Claus, all the way from the North Pole. Have you been good this year?`);
-}
+/* ---------- what Santa does ---------- */
+const greet = () => say('greet');
 async function tellJoke() {
-  const [q, a] = pick(jokes);
-  await say(q);
-  await sleep(1100);
-  await say(`${a} Ho ho ho!`);
+  const i = Math.floor(Math.random() * 10);
+  const id = sayId + 1;
+  await say(`joke${i}q`);
+  await sleep(1000);
+  if (sayId === id) await say(`joke${i}a`);
 }
-async function fact() { await say(pick(facts)); }
-async function laugh() { await say('Ho ho ho! Ho ho ho! Merry Christmas!'); }
+const fact = () => say('fact' + Math.floor(Math.random() * 8));
+const laugh = () => say('laugh');
 
 function daysUntilChristmas() {
   const now = new Date(); const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -324,24 +566,25 @@ function daysUntilChristmas() {
   if (today > xmas) xmas = new Date(now.getFullYear() + 1, 11, 25);
   return Math.round((xmas - today) / 86400000);
 }
-async function countdown() {
+function countdown() {
   const d = daysUntilChristmas();
-  if (d === 0) return say(`It's Christmas Day! Ho ho ho! Merry Christmas, ${N()}! I hope you love your presents!`);
-  if (d === 1) return say(`Christmas is tomorrow! Tonight is Christmas Eve, so get to bed early. I'm on my way! Ho ho ho!`);
-  await say(`There are ${d} days until Christmas! The elves and I are working very hard to get ready. Ho ho ho!`);
+  if (d === 0) return say('cd_0');
+  if (d === 1) return say('cd_1');
+  if (hasRecorded()) return SPRITE['cd_' + d] ? sayRaw(LINES.cd_n.replace('{D}', d), 'cd_' + d) : say('cd_far');
+  return say('cd_n', { D: d });
 }
 
 let checking = false;
 async function niceList() {
   if (checking) return; checking = true;
   $('#stamp').classList.remove('show');
-  await say(`Let me check my list, ${N()}. Hmm, let's see.`);
+  await say('list1');
   $('#brows').classList.add('up');
-  await say('Checking it twice.');
+  await say('list2');
   await sleep(700);
   $('#stampName').textContent = names || '';
   $('#stamp').classList.add('show');
-  await say(`Great news! ${N()}, you are on the Nice List! Ho ho ho! Keep being kind, helping out at home, and being nice to each other!`);
+  await say('list3');
   $('#brows').classList.remove('up');
   setTimeout(() => $('#stamp').classList.remove('show'), 3500);
   checking = false;
@@ -354,38 +597,41 @@ function extractWish(text) {
   if (!m) return '';
   return m[1].replace(/\b(for christmas|this year|please|santa)\b/gi, '').replace(/[.!?]+$/, '').replace(/\bmy\b/gi, 'your').trim();
 }
-async function handle(text) {
+function wishReply(text) {
+  if (hasRecorded()) return say(pick(['wish0', 'wish1', 'wish2']));
+  const w = extractWish(text);
+  return w ? sayRaw(`Ho ho ho! ${cap(w)}? ${LINES.wish0.replace(/^Ho ho ho! /, '')}`) : say('wish0');
+}
+function handle(text) {
   const t = text.toLowerCase().trim();
   if (!t) return;
+  checking = false;
   const rules = [
-    [/(i want|i wish|i'd like|i would like|can i have|can i get|hoping for|bring me|for christmas)/, () => {
-      const w = extractWish(text);
-      return say(`Ho ho ho! ${w ? cap(w) + '? ' : ''}What a wonderful wish! I'll tell my elves to get to work on it right away. Remember to be kind and go to sleep early on Christmas Eve!`);
-    }],
+    [/(i want|i wish|i'd like|i would like|can i have|can i get|hoping for|bring me|for christmas)/, () => wishReply(text)],
     [/joke|funny|make me laugh/, tellJoke],
     [/naughty|nice list|nice|my list/, niceList],
     [/how many days|when is christmas|countdown|how long until/, countdown],
-    [/reindeer|sleigh|fly/, () => say('My reindeer are the best flyers in the whole world! Dasher, Dancer, Prancer, Vixen, Comet, Cupid, Donner, and Blitzen. They pull my sleigh across the sky with Christmas magic!')],
-    [/elf|elves|workshop|toys/, () => say('My elves are busy, busy, busy! They build toys, wrap presents, and sing songs all day long in the workshop. Ho ho ho!')],
-    [/cookie|milk|eat|food|snack|hungry/, () => say("I love cookies and milk! Chocolate chip are my favorite. And please leave a carrot for the reindeer, they get hungry too!")],
-    [/how old|your age|birthday/, () => say("How old am I? Ho ho ho! I've been delivering presents for a very, very long time. Let's just say I'm older than the tallest Christmas tree!")],
-    [/where do you live|north pole|your house|where are you/, () => say('I live at the North Pole, where it snows all year long! My house is right next to the toy workshop.')],
-    [/mrs|wife/, () => say("Mrs. Claus says hello! She's baking gingerbread cookies right now. The whole North Pole smells delicious!")],
-    [/are you real|real santa|is santa real/, () => say("Ho ho ho! I'm as real as the magic of Christmas in your heart!")],
-    [/chimney|how do you get in|no chimney/, () => say("No chimney? No problem! A little bit of Christmas magic helps me get into every home. Ho ho ho!")],
-    [/love you|thank|you're the best|you are the best/, () => say(`Aww, thank you, ${N()}! Santa loves you too! Ho ho ho!`)],
+    [/reindeer|sleigh|fly/, () => say('reindeer')],
+    [/elf|elves|workshop|toys/, () => say('elves')],
+    [/cookie|milk|eat|food|snack|hungry/, () => say('cookies')],
+    [/how old|your age|birthday/, () => say('age')],
+    [/where do you live|north pole|your house|where are you/, () => say('home')],
+    [/mrs|wife/, () => say('mrs')],
+    [/are you real|real santa|is santa real/, () => say('real')],
+    [/chimney|how do you get in/, () => say('chimney')],
+    [/love you|thank|you're the best|you are the best/, () => say('love')],
     [/\b(hi|hello|hey|howdy|good morning|good night)\b/, greet],
-    [/\b(yes|yeah|yep|i have|i've been good)\b/, () => say("Ho ho ho! I knew it! I've heard such wonderful things about you!")],
-    [/\b(no|nope|not really)\b/, () => say("That's okay! Everyone makes mistakes. There's still time to be extra kind and helpful before Christmas!")],
+    [/\b(yes|yeah|yep|i have|i've been good)\b/, () => say('yes')],
+    [/\b(no|nope|not really)\b/, () => say('no')],
   ];
   for (const [re, fn] of rules) if (re.test(t)) return fn();
-  return say(`Ho ho ho! That's very interesting, ${N()}! You can tell me what you want for Christmas, or ask me about my reindeer, my elves, or Mrs. Claus!`);
+  return say('default');
 }
 
 /* ---------- wiring ---------- */
 $('#btnHello').onclick = greet;
 $('#btnJoke').onclick = tellJoke;
-$('#btnList').onclick = niceList;
+$('#btnList').onclick = () => { checking = false; niceList(); };
 $('#btnFact').onclick = fact;
 $('#btnCount').onclick = countdown;
 $('#btnLaugh').onclick = laugh;
@@ -396,11 +642,14 @@ talkInput.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
 
 $('#wake').onclick = () => {
   names = $('#nameInput').value.trim();
+  if (actx && actx.state === 'suspended') actx.resume();
   $('#overlay').hidden = true;
+  if (photoMode && !photoCfg) { startCalibration(); return; }
   greet();
 };
 $('#nameInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('#wake').click(); });
 $('#changeNames').onclick = () => { $('#nameInput').value = names; $('#overlay').hidden = false; $('#nameInput').focus(); };
+$('#photoSetup').onclick = startCalibration;
 
 /* microphone: kids can talk out loud (Chrome / Edge / Safari) */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -411,17 +660,17 @@ if (SR) {
   let listening = false;
   mic.onclick = () => {
     if (listening) return;
-    if (hasTTS) { sayId++; speechSynthesis.cancel(); speaking = false; }
+    sayId++; stopAll();
     const r = new SR();
     r.lang = 'en-US'; r.interimResults = false; r.maxAlternatives = 1;
     listening = true; mic.classList.add('listening'); mic.textContent = '👂 Santa is listening…';
     bubble.textContent = '👂 …';
     let heard = false;
-    r.onresult = e => { heard = true; const said = e.results[0][0].transcript; talkInput.value = ''; bubble.textContent = `"${said}"`; setTimeout(() => handle(said), 400); };
+    r.onresult = e => { heard = true; const said = e.results[0][0].transcript; bubble.textContent = `"${said}"`; setTimeout(() => handle(said), 400); };
     r.onerror = () => {};
     r.onend = () => {
       listening = false; mic.classList.remove('listening'); mic.textContent = micLabel;
-      if (!heard) say("Ho ho ho! I didn't quite hear you. Tap the button and try again!");
+      if (!heard) say('mic_miss');
     };
     r.start();
   };
